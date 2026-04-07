@@ -105,6 +105,13 @@ def agent_node(state: AgentState):
     if not isinstance(messages[0], SystemMessage):
         messages = [SystemMessage(content=SYSTEM_PROMPT)] + messages
 
+    # Chặn các yêu cầu ngoài du lịch như trang phục
+    last_message = messages[-1]
+    if isinstance(last_message, HumanMessage):
+        text = last_message.content.lower()
+        if any(keyword in text for keyword in ["váy", "quần áo", "mặc gì", "mang gì", "trang phục", "dress", "skirt"]):
+            return {"messages": [AIMessage(content="TravelBuddy chỉ hỗ trợ thông tin du lịch: vé, khách sạn, hành trình và ngân sách. Mình không tư vấn trang phục.")]} 
+
     logger.thinking()
 
     response = llm_with_tools.invoke(messages)
@@ -159,6 +166,8 @@ if __name__ == "__main__":
     print("  Gõ 'quit' để thoát")
     print("=" * 60)
 
+    conversation_messages = [SystemMessage(content=SYSTEM_PROMPT)]
+
     while True:
         user_input = input("\nBạn: ").strip()
         if not user_input:
@@ -168,8 +177,10 @@ if __name__ == "__main__":
             break
 
         logger.new_turn(user_input)
+        conversation_messages.append(HumanMessage(content=user_input))
 
-        result = graph.invoke({"messages": [("human", user_input)]})
+        result = graph.invoke({"messages": conversation_messages})
+        conversation_messages.extend(result["messages"])
 
         logger.summary(result["messages"])
 

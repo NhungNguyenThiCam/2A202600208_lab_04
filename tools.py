@@ -1,5 +1,7 @@
 from langchain_core.tools import tool
 import logging
+import ast
+import operator
 
 # Set up logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -145,7 +147,6 @@ def search_hotels(city: str, max_price_per_night: int = 99_999_999) -> str:
         logger.error(f"Error in search_hotels: {e}")
         return f"Lỗi khi tìm khách sạn: {str(e)}"
 
-
 @tool
 def calculate_budget(total_budget: int, expenses: str) -> str:
     """
@@ -153,10 +154,47 @@ def calculate_budget(total_budget: int, expenses: str) -> str:
     Tham số:
     - total_budget: tổng ngân sách ban đầu (VNĐ)
     - expenses: chuỗi mô tả các khoản chi, mỗi khoản cách nhau bởi dấu phẩy,
-      định dạng 'tên_khoản:số_tiền' (VD: 'vé_máy_bay:890000,khách_sạn:650000')
+      định dạng 'tên_khoản:biểu_thức_số' (VD: 'vé_máy_bay:890000,khách_sạn:650000*2').
+      Hỗ trợ phép tính +, -, *.
     Trả về bảng chi tiết các khoản chi và số tiền còn lại.
     Nếu vượt ngân sách, cảnh báo rõ ràng số tiền thiếu.
     """
+    def safe_eval_expr(expr: str) -> int:
+        allowed_ops = {
+            ast.Add: operator.add,
+            ast.Sub: operator.sub,
+            ast.Mult: operator.mul,
+            ast.Div: operator.floordiv,
+            ast.FloorDiv: operator.floordiv,
+            ast.USub: operator.neg,
+            ast.UAdd: operator.pos,
+        }
+
+        def _eval(node):
+            if isinstance(node, ast.Expression):
+                return _eval(node.body)
+            if isinstance(node, ast.Constant):
+                if isinstance(node.value, int):
+                    return node.value
+                raise ValueError("Chỉ cho phép số nguyên trong biểu thức.")
+            if isinstance(node, ast.BinOp):
+                op = type(node.op)
+                if op not in allowed_ops:
+                    raise ValueError(f"Phép toán không hợp lệ: {op.__name__}")
+                left = _eval(node.left)
+                right = _eval(node.right)
+                return allowed_ops[op](left, right)
+            if isinstance(node, ast.UnaryOp):
+                op = type(node.op)
+                if op not in allowed_ops:
+                    raise ValueError(f"Phép toán không hợp lệ: {op.__name__}")
+                operand = _eval(node.operand)
+                return allowed_ops[op](operand)
+            raise ValueError("Biểu thức không hợp lệ.")
+
+        node = ast.parse(expr, mode="eval")
+        return _eval(node)
+
     logger.info(f"Calculating budget: total {total_budget}, expenses {expenses}")
     try:
         # Parse chuỗi expenses thành dict
@@ -165,14 +203,15 @@ def calculate_budget(total_budget: int, expenses: str) -> str:
             for item in expenses.split(","):
                 item = item.strip()
                 if ":" not in item:
-                    return f"Lỗi định dạng: '{item}' không đúng dạng 'tên:số_tiền'."
+                    return f"Lỗi định dạng: '{item}' không đúng dạng 'tên:biểu_thức'."
                 parts = item.split(":", 1)
                 name = parts[0].strip().replace("_", " ")
+                expr = parts[1].strip()
                 try:
-                    amount = int(parts[1].strip())
-                except ValueError:
-                    return f"Lỗi: '{parts[1].strip()}' không phải số nguyên hợp lệ."
-                expense_dict[name] = amount
+                    amount = safe_eval_expr(expr)
+                except Exception:
+                    return f"Lỗi: '{expr}' không phải biểu thức số hợp lệ."
+                expense_dict[name] = expense_dict.get(name, 0) + amount
 
         # Tính tổng chi phí
         total_expense = sum(expense_dict.values())
